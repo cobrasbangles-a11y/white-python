@@ -119,6 +119,17 @@ function isOurProcess(pid, profileDir) {
   return cmd.includes(profileDir);
 }
 
+/**
+ * A recorded window is still ours only when the pid is alive AND the process
+ * still looks like the browser we launched. A recycled pid is alive but is
+ * somebody else's, and treating it as ours made `open` refuse to reopen and
+ * made `close` keep the dead record forever.
+ */
+function isOurWindow(window) {
+  if (!window || !isAlive(window.pid)) return false;
+  return isOurProcess(window.pid, window.profileDir);
+}
+
 function isAlive(pid) {
   if (!pid) return false;
   try {
@@ -148,9 +159,11 @@ function withLock(fn, { timeoutMs = 2000, staleMs = 10000 } = {}) {
   ensureRoot();
   const dir = LOCK_DIR();
   const deadline = Date.now() + timeoutMs;
+  let held = false;
   for (;;) {
     try {
       fs.mkdirSync(dir);
+      held = true;
       break;
     } catch (err) {
       if (err.code !== 'EEXIST') break; // can't lock at all: proceed unlocked
@@ -183,10 +196,14 @@ function withLock(fn, { timeoutMs = 2000, staleMs = 10000 } = {}) {
   try {
     return fn();
   } finally {
-    try {
-      fs.rmdirSync(dir);
-    } catch {
-      /* already gone */
+    // Only the holder may drop the lock. Timing out and then rmdir'ing would
+    // steal the lock from the process that still owns it.
+    if (held) {
+      try {
+        fs.rmdirSync(dir);
+      } catch {
+        /* already gone */
+      }
     }
   }
 }
@@ -234,28 +251,37 @@ function stopSeqOf(sessionId) {
 }
 
 function clearSession(sessionId) {
-  const state = readState();
-  delete state.sessions[sessionId];
-  writeState(state);
+  return withLock(() => {
+    const state = readState();
+    delete state.sessions[sessionId];
+    writeState(state);
+  });
 }
 
 // Drop sessions whose browser processes are all gone (user closed the windows
 // by hand, machine rebooted, hook never fired). Keeps the file from growing.
 function pruneState() {
-  const state = readState();
-  let changed = false;
-  for (const [id, session] of Object.entries(state.sessions)) {
-    const windows = (session.windows || []).filter((w) => isAlive(w.pid));
-    if (windows.length !== (session.windows || []).length) changed = true;
-    if (windows.length === 0 && !session.pendingToken && !session.stopSeq) {
-      delete state.sessions[id];
-      changed = true;
-    } else {
-      state.sessions[id] = { ...session, windows };
+  const prune = () => {
+    const state = readState();
+    let changed = false;
+    for (const [id, session] of Object.entries(state.sessions)) {
+      const windows = (session.windows || []).filter((w) => isOurWindow(w));
+      if (windows.length !== (session.windows || []).length) changed = true;
+      if (windows.length === 0 && !session.pendingToken && !session.stopSeq) {
+        delete state.sessions[id];
+        changed = true;
+      } else {
+        state.sessions[id] = { ...session, windows };
+      }
     }
-  }
-  if (changed) writeState(state);
-  return state;
+    if (changed) writeState(state);
+    return state;
+  };
+  // status() is the only caller. Don't create ~/.white-python just to prune an
+  // empty state, and take the same lock as every other writer so a concurrent
+  // open cannot lose its window records.
+  if (!fs.existsSync(PATHS.root)) return readState();
+  return withLock(prune);
 }
 
 module.exports = {
@@ -269,6 +295,7 @@ module.exports = {
   pruneState,
   isAlive,
   isOurProcess,
+  isOurWindow,
   commandLineOf,
   withLock,
 };

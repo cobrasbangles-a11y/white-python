@@ -40,7 +40,7 @@ function openWindows({ sessionId, config = readConfig(), feeds, layout, reason =
   }
 
   const existing = state.getSession(sessionId);
-  if (existing && (existing.windows || []).some((w) => state.isAlive(w.pid))) {
+  if (existing && (existing.windows || []).some((w) => state.isOurWindow(w))) {
     log('open: session', sessionId, 'already has live windows');
     return { opened: existing.windows, skipped: 'already-open' };
   }
@@ -100,6 +100,15 @@ function openWindows({ sessionId, config = readConfig(), feeds, layout, reason =
       detached: process.platform !== 'win32',
       stdio: 'ignore',
     });
+    // spawn() reports a missing binary asynchronously via 'error'. Without a
+    // listener that becomes an unhandled exception: `wpy open` dumps a stack,
+    // a delay-0 hook exits non-zero, and `wrap` kills the user's command.
+    child.on('error', (err) => {
+      log('open: failed to start', browser.bin, 'for', feed.key, '—', err.message);
+    });
+    if (!child.pid) {
+      throw new Error(`Could not start browser "${browser.bin}"`);
+    }
     child.unref();
 
     if (browser.family === 'firefox') reposition(child.pid, rect);
@@ -127,6 +136,9 @@ function armReaper(sessionId, openId, afterMs) {
     [cli, '_reap', '--session', sessionId, '--openId', openId, '--after', String(afterMs)],
     { detached: true, stdio: 'ignore' }
   );
+  child.on('error', (err) => {
+    log('open: could not arm time cap —', err.message);
+  });
   child.unref();
   log('open: time cap armed for', afterMs, 'ms');
 }
@@ -156,7 +168,7 @@ function releaseProfiles(sessionId, feedKeys) {
   const all = state.readState();
   for (const [id, session] of Object.entries(all.sessions)) {
     if (id === sessionId) continue;
-    const clash = (session.windows || []).some((w) => wanted.has(w.feed) && state.isAlive(w.pid));
+    const clash = (session.windows || []).some((w) => wanted.has(w.feed) && state.isOurWindow(w));
     if (clash) {
       log('open: session', id, 'already owns one of these profiles - closing it first');
       closeWindows({ sessionId: id, reason: 'profile-taken-over' });
@@ -237,7 +249,7 @@ function closeWindows({ sessionId, reason = 'manual' } = {}) {
       if (killPid(window.pid, window.profileDir)) {
         killedHere += 1;
         log('close:', window.feed, 'pid', window.pid, 'reason', reason);
-      } else if (state.isAlive(window.pid)) {
+      } else if (state.isOurWindow(window)) {
         survivors.push(window);
       }
     }
@@ -278,7 +290,7 @@ function status() {
     windows: (session.windows || []).map((w) => ({
       feed: w.feed,
       pid: w.pid,
-      alive: state.isAlive(w.pid),
+      alive: state.isOurWindow(w),
     })),
   }));
   return { enabled: config.enabled, config, sessions };

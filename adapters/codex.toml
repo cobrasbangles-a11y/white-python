@@ -1,12 +1,12 @@
 # ~/.codex/config.toml
 #
 # Codex notifies on turn completion but has no turn-start event, so this covers
-# the closing half. Written for you by: cobra install --codex
+# the closing half. Written for you by: white-python install --codex
 #
-# Replace /path/to with wherever you cloned cobra-tool.
-notify = ["node", "/path/to/cobra-tool/bin/cobra.js", "hook", "codex"]
+# Replace /path/to with wherever you cloned white-python.
+notify = ["node", "/path/to/white-python/bin/white-python.js", "hook", "codex"]
 
 # For the opening half, launch Codex through the wrapper:
-#     cobra wrap -- codex
+#     white-python wrap -- codex
 # or let the wrapper handle both ends by watching output instead:
-#     cobra wrap --idle 8 -- codex
+#     white-python wrap --idle 8 -- codex

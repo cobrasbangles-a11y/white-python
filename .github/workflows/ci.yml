@@ -140,7 +140,7 @@ jobs:
           npm pack --dry-run --json > pack.json
           node -e "
             const files = require('./pack.json')[0].files.map((f) => f.path);
-            const required = ['bin/white-python.js', 'src/windows.js', 'src/displays.js', 'README.md', 'package.json'];
+            const required = ['bin/white-python.js', 'src/index.js', 'src/windows.js', 'src/displays.js', 'README.md', 'package.json'];
             for (const f of required) {
               if (!files.includes(f)) throw new Error('missing from package: ' + f);
             }
