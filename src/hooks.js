@@ -93,6 +93,9 @@ function handleStart({ sessionId, config = safeConfig(), reason = 'agent-busy' }
     [CLI, '_watch', '--session', sessionId, '--token', token, '--delay', String(delay)],
     { detached: true, stdio: 'ignore' }
   );
+  child.on('error', (err) => {
+    log('hook start: could not spawn watcher —', err.message);
+  });
   child.unref();
 
   log('hook start: armed watcher for', sessionId, 'in', delay, 'ms');

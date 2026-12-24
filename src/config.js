@@ -171,10 +171,58 @@ function normalizeConfig(raw) {
         break;
       case 'object':
         if (!isPlainObject(value)) reset(key, `${JSON.stringify(value)} is not a set of options`);
-        else config[key] = { ...DEFAULTS[key], ...value };
+        else {
+          const merged = { ...DEFAULTS[key], ...value };
+          if (key === 'closeOn') {
+            for (const [flag, raw] of Object.entries(merged)) {
+              const b = toBoolean(raw);
+              if (b === null) {
+                warnings.push(`closeOn.${flag}: ${JSON.stringify(raw)} is not true or false — using ${JSON.stringify(DEFAULTS.closeOn[flag])}`);
+                merged[flag] = DEFAULTS.closeOn[flag];
+              } else {
+                merged[flag] = b;
+              }
+            }
+          }
+          config[key] = merged;
+        }
         break;
       case 'objectOrNull':
         if (value !== null && !isPlainObject(value)) reset(key, `${JSON.stringify(value)} is not a set of options`);
+        else if (key === 'screen' && value) {
+          const width = Number(value.width);
+          const height = Number(value.height);
+          if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+            reset(key, `${JSON.stringify(value)} is not a usable screen size`);
+          } else {
+            const next = { ...value, width, height };
+            if (value.x !== undefined) {
+              const x = Number(value.x);
+              if (Number.isFinite(x)) next.x = x;
+              else delete next.x;
+            }
+            if (value.y !== undefined) {
+              const y = Number(value.y);
+              if (Number.isFinite(y)) next.y = y;
+              else delete next.y;
+            }
+            config[key] = next;
+          }
+        } else if (key === 'insets' && value) {
+          const next = {};
+          let bad = false;
+          for (const side of ['top', 'right', 'bottom', 'left']) {
+            if (value[side] === undefined) continue;
+            const n = Number(value[side]);
+            if (!Number.isFinite(n) || n < 0) {
+              bad = true;
+              break;
+            }
+            next[side] = n;
+          }
+          if (bad) reset(key, `${JSON.stringify(value)} is not a set of pixel insets`);
+          else config[key] = next;
+        }
         break;
       default:
         break;
@@ -208,16 +256,23 @@ function mergeConfig(base, override) {
   return out;
 }
 
-function readRaw() {
+function readRawResult() {
   try {
     const parsed = JSON.parse(fs.readFileSync(PATHS.config, 'utf8'));
-    return isPlainObject(parsed) ? parsed : {};
-  } catch (err) {
-    if (err.code !== 'ENOENT') {
-      throw new Error(`${PATHS.config} is not valid JSON: ${err.message}`);
+    if (!isPlainObject(parsed)) {
+      return { raw: {}, warning: `${PATHS.config} is not a JSON object — using defaults` };
     }
-    return {};
+    return { raw: parsed, warning: null };
+  } catch (err) {
+    if (err.code === 'ENOENT') return { raw: {}, warning: null };
+    // A corrupt file used to throw out of every command, including `wrap`,
+    // which meant a typo in config.json stopped the user's agent from running.
+    return { raw: {}, warning: `${PATHS.config} is not valid JSON: ${err.message}` };
   }
+}
+
+function readRaw() {
+  return readRawResult().raw;
 }
 
 function readConfig() {
@@ -226,7 +281,10 @@ function readConfig() {
 
 /** Same as readConfig, but keeps the repair notes so doctor can show them. */
 function inspectConfig() {
-  return normalizeConfig(mergeConfig(DEFAULTS, readRaw()));
+  const { raw, warning } = readRawResult();
+  const result = normalizeConfig(mergeConfig(DEFAULTS, raw));
+  if (warning) result.warnings.unshift(warning);
+  return result;
 }
 
 function writeConfig(patch) {
